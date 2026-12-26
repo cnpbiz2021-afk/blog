@@ -51,6 +51,25 @@ function getPostUrl(post) {
   return `${location.origin}${getPostsBasePath()}posts/${encodeURIComponent(getPostSlug(post))}.html`;
 }
 
+// 아직 정적 페이지가 없는 새 글을 보여주는 단독 페이지 주소
+function getPostViewUrl(post) {
+  return `${location.origin}${getPostsBasePath()}posts/view.html?post=${encodeURIComponent(getPostSlug(post))}`;
+}
+
+// 빌드 시 index.html에 주입된 목록 = 정적 페이지가 이미 있는 글.
+// renderBlogPosts()가 목록을 덮어쓰기 전에 글 id(앞 8자리)를 기억해 둔다.
+const STATIC_POST_IDS = new Set(
+  [...document.querySelectorAll("#posts-list-container a[href]")]
+    .map(a => a.getAttribute("href").match(/-([0-9a-z]+)\.html$/i)?.[1])
+    .filter(Boolean)
+);
+
+// 목록 링크용 주소: 새 탭으로 열어도 404가 나지 않도록 새 글은 단독 보기 페이지로 연결
+function getPostLinkUrl(post) {
+  const shortId = String(post.id || "").replace(/-/g, "").slice(0, 8);
+  return STATIC_POST_IDS.has(shortId) ? getPostUrl(post) : getPostViewUrl(post);
+}
+
 // URL의 ?post= 값(슬러그 또는 구식 id)으로 실제 post 객체 탐색
 function findPostByIdentifier(posts, identifier) {
   if (!identifier) return null;
@@ -223,7 +242,7 @@ async function renderBlogPosts() {
     if (emptyView) emptyView.classList.add("hidden");
 
     container.innerHTML = posts.map(post => {
-      const postUrl = getPostUrl(post);
+      const postUrl = getPostLinkUrl(post);
       const plain = String(post.content || "").replace(/<[^>]*>?/gm, "").replace(/\n+/g, " ");
       const cleanSummary = escapeHtml(post.summary || (plain.substring(0, 130) + (plain.length > 130 ? "..." : "")));
       const title = escapeHtml(post.title);
@@ -256,22 +275,21 @@ function handlePostLinkClick(event, postId) {
 }
 
 // 글을 팝업(모달)이 아닌 단독 페이지(/posts/{slug}.html)로 연다.
-// 단, 관리자가 방금 등록해 아직 정적 페이지가 빌드되지 않은 글(최대 1시간)은
-// 404가 나지 않도록 기존 모달로 대신 보여준다.
+// 관리자가 방금 등록해 아직 정적 페이지가 빌드되지 않은 글은
+// 같은 디자인의 단독 보기 페이지(/posts/view.html?post=슬러그)로 연다.
 async function goToPostPage(identifier, options = {}) {
   const { replace = false } = options;
   const posts = await getStoredPosts();
   const post = findPostByIdentifier(posts, identifier);
   if (!post) return;
-  const url = getPostUrl(post);
+  let url = getPostUrl(post);
   try {
     const res = await fetch(url, { method: "HEAD", cache: "no-store" });
-    if (res.ok) {
-      if (replace) location.replace(url); else location.href = url;
-      return;
-    }
-  } catch (e) { /* 네트워크 오류 시 모달로 대체 */ }
-  openPostDetail(identifier, { pushHistory: !replace });
+    if (!res.ok) url = getPostViewUrl(post);
+  } catch (e) {
+    url = getPostViewUrl(post);
+  }
+  if (replace) location.replace(url); else location.href = url;
 }
 
 /* ==================== 상세 열기/닫기 ==================== */

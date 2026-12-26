@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>수면건강연구소 | 부천코엔이비인후과</title>
+  <!-- 정적 페이지가 만들어지기 전까지만 쓰는 임시 주소이므로 검색에는 노출하지 않는다 -->
+  <meta name="robots" content="noindex, follow" />
+  <meta name="description" content="" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" href="../css/tailwind-build.css" />
+  <link rel="stylesheet" href="../css/style.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+<p style="padding:80px 20px;text-align:center">글을 불러오는 중입니다…</p>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/supabase-config.js"></script>
+<script>
+/**
+ * 방금 등록해 아직 정적 페이지(/posts/{slug}.html)가 없는 글을 보여주는 단독 페이지.
+ * - 주소: posts/view.html?post={슬러그 또는 글 id}
+ * - 정적 페이지가 이미 있으면 그 주소로 이동한다.
+ * - 화면은 templates/post.html을 그대로 사용한다. 아래 함수들은
+ *   scripts/generate-static-posts.mjs와 같은 결과를 내야 한다.
+ */
+(async () => {
+  const escapeHtml = v => String(v ?? "").replace(/[&<>'"]/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
+  }[c]));
+  const shortId = p => String(p.id).replace(/-/g, "").slice(0, 8);
+
+  function getPostSlug(post) {
+    let base = String(post.title || "").trim().toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "post";
+    if (base.length > 50) {
+      const cut = base.slice(0, 50);
+      const lastHyphen = cut.lastIndexOf("-");
+      base = (lastHyphen >= 10 ? cut.slice(0, lastHyphen) : cut).replace(/-+$/g, "");
+    }
+    return `${base}-${shortId(post)}`;
+  }
+
+  // 최근 2시간 내 등록된 글은 정적 페이지가 없을 수 있어 이 페이지를 거쳐 연결한다.
+  function getHref(post) {
+    const slug = encodeURIComponent(getPostSlug(post));
+    const isNew = Date.now() - new Date(post.created_at).getTime() < 2 * 60 * 60 * 1000;
+    return isNew ? `view.html?post=${slug}` : `${slug}.html`;
+  }
+
+  const STOPWORDS = new Set([
+    "부천코엔이비인후과", "부천코엔이비인후과의원", "이비인후과", "안내", "가이드",
+    "및", "수", "것", "위한", "때", "왜", "그리고", "부천"
+  ]);
+  const titleTokens = title => String(title || "").replace(/[\[\]!?·,./|:()"'“”]/g, " ")
+    .split(/\s+/).filter(t => t.length >= 2 && !STOPWORDS.has(t));
+
+  function getRelatedPosts(post, posts, count) {
+    const current = new Set(titleTokens(post.title));
+    return posts.filter(p => p.id !== post.id)
+      .map(p => ({ post: p, overlap: titleTokens(p.title).filter(t => current.has(t)).length }))
+      .sort((a, b) => b.overlap - a.overlap || String(b.post.date || "").localeCompare(String(a.post.date || "")))
+      .slice(0, count).map(s => s.post);
+  }
+
+  function buildContent(raw) {
+    let html = String(raw || "");
+    if (!html.includes("<p>") && !html.includes("<div>") && !html.includes("<h2>")) {
+      html = html.split("\n\n").map(p => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
+    }
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll("meta").forEach(el => el.remove());
+    const items = [];
+    doc.body.querySelectorAll("h2, h3").forEach(el => {
+      const text = el.textContent.replace(/\s+/g, " ").trim();
+      if (!text) return;
+      el.id = `article-section-${items.length + 1}`;
+      items.push(`<li class="${el.tagName === "H3" ? "article-toc-sub" : ""}"><a href="#${el.id}">${escapeHtml(text)}</a></li>`);
+    });
+    const toc = items.length
+      ? `<nav class="article-toc" aria-label="글 목차"><h2>이 글의 목차 <span>(${items.length})</span></h2><ol>${items.join("")}</ol></nav>`
+      : "";
+    return { content: doc.body.innerHTML, toc, plain: doc.body.textContent.replace(/\s+/g, " ").trim() };
+  }
+
+  function showMessage(text) {
+    document.body.innerHTML = `<p style="padding:80px 20px;text-align:center">${escapeHtml(text)}<br><br><a href="../index.html" style="text-decoration:underline">홈으로 이동</a></p>`;
+  }
+
+  try {
+    const param = new URLSearchParams(location.search).get("post") || "";
+    const { data: posts, error } = await window.supabaseClient
+      .from("posts")
+      .select("id,title,date,author,summary,cover_image,content,created_at")
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+
+    // 제목이 수정돼도 열리도록 슬러그 끝의 8자리 id로 찾는다.
+    const post = posts.find(p => p.id === param || shortId(p) === param.slice(-8));
+    if (!post) return showMessage("글을 찾을 수 없습니다. 삭제되었거나 주소가 잘못되었습니다.");
+
+    const staticUrl = `${encodeURIComponent(getPostSlug(post))}.html`;
+    const exists = await fetch(staticUrl, { method: "HEAD", cache: "no-store" }).then(r => r.ok, () => false);
+    if (exists) return location.replace(staticUrl + location.hash);
+
+    const res = await fetch("../templates/post.html");
+    if (!res.ok) throw new Error(`템플릿을 불러오지 못했습니다 (${res.status})`);
+    const template = new DOMParser().parseFromString(await res.text(), "text/html");
+    template.querySelectorAll("script").forEach(el => el.remove());
+
+    const { content, toc, plain } = buildContent(post.content);
+    const description = (post.summary || "").trim() || plain.slice(0, 140);
+    const cover = post.cover_image
+      ? (post.cover_image.startsWith("http") ? post.cover_image : `../${post.cover_image}`)
+      : "";
+    const popular = getRelatedPosts(post, posts, 5);
+    const related = popular.slice(0, 3);
+
+    const values = {
+      TITLE: escapeHtml(post.title),
+      AUTHOR: escapeHtml(post.author || "부천코엔이비인후과 원장 최성웅"),
+      DATE: escapeHtml(post.date || ""),
+      CONTENT: content,
+      TOC_BLOCK: toc,
+      COVER_IMAGE_BLOCK: cover
+        ? `<figure class="article-cover"><img src="${escapeHtml(cover)}" alt="${escapeHtml(post.title)}" /></figure>` : "",
+      SUMMARY_BLOCK: description
+        ? `<section class="article-summary" aria-label="핵심 요약"><div class="article-summary-label">핵심 요약</div><p>${escapeHtml(description)}</p></section>` : "",
+      POPULAR_POSTS_BLOCK: popular.length
+        ? `<section class="article-popular"><h2>함께 많이 읽는 글</h2><ol>${popular.map(p => `<li><a href="${getHref(p)}">${escapeHtml(p.title)}</a></li>`).join("")}</ol></section>` : "",
+      RELATED_POSTS_BLOCK: related.length
+        ? `<nav aria-label="관련 글" class="article-related"><h2>함께 보면 좋은 글</h2><ul class="article-related-list">${related.map(p => `<li><a href="${getHref(p)}"><strong>${escapeHtml(p.title)}</strong><time datetime="${escapeHtml(p.date || "")}">${escapeHtml(p.date || "")}</time></a></li>`).join("")}</ul></nav>` : ""
+    };
+
+    document.title = `${post.title} | 부천코엔이비인후과`;
+    document.querySelector('meta[name="description"]').setAttribute("content", description);
+    document.body.innerHTML = template.body.innerHTML.replace(/\{\{([A-Z_]+)\}\}/g, (m, key) => values[key] ?? "");
+  } catch (err) {
+    console.error(err);
+    showMessage("글을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
+  }
+})();
+</script>
+</body>
+</html>

@@ -375,7 +375,7 @@ async function regenerateSitemap(posts) {
   const today = new Date().toISOString().split("T")[0];
   const normalizeDate = value => {
     const candidate = String(value || "").slice(0, 10);
-    return /^\\d{4}-\\d{2}-\\d{2}$/.test(candidate) ? candidate : today;
+    return /^\d{4}-\d{2}-\d{2}$/.test(candidate) ? candidate : today;
   };
 
   // 색인 대상인 대표 URL만 포함한다. 구 URL 리다이렉트 스텁은 포함하지 않는다.
@@ -391,11 +391,11 @@ async function regenerateSitemap(posts) {
     })),
   ];
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\\n${urls
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
     .map(
-      u => `  <url>\\n    <loc>${u.loc}</loc>\\n    <lastmod>${u.lastmod}</lastmod>\\n    <changefreq>${u.changefreq}</changefreq>\\n    <priority>${u.priority}</priority>\\n  </url>`
+      u => `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
     )
-    .join("\\n")}\\n</urlset>\\n`;
+    .join("\n")}\n</urlset>\n`;
 
   // XML을 먼저 파싱 가능한 형태로 작성하고, 빈 글 목록/잘못된 날짜는 위에서 차단한다.
   await fs.writeFile(path.join(ROOT, "sitemap.xml"), xml, "utf-8");
